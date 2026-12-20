@@ -1,4 +1,29 @@
 {
   "name": "edssh",
-  "version": "0.0.0-draft.0"
+  "version": "1.0.0",
+  "description": "Zero-dependency ES2026 SSH-2.0 and SFTP v3 client and server for Node.js (curve25519-sha256, ssh-ed25519, aes256-gcm@openssh.com)",
+  "license": "MIT",
+  "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com>",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "lib/"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "eslint": "^9.39.0",
+    "neostandard": "^0.12.0"
+  }
 }
