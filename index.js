@@ -12,3 +12,4 @@ export {
   timingSafeKeyMatch,
   verifyEd25519
 } from './lib/keys.js'
+export { SshTransport } from './lib/transport.js'
