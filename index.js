@@ -13,3 +13,5 @@ export {
   verifyEd25519
 } from './lib/keys.js'
 export { SshTransport } from './lib/transport.js'
+export { SshClient } from './lib/client.js'
+export { SshServer, createSshServer } from './lib/server.js'
