@@ -13,5 +13,7 @@ export {
   verifyEd25519
 } from './lib/keys.js'
 export { SshTransport } from './lib/transport.js'
+export { SftpClient } from './lib/sftp-client.js'
+export { SftpServer } from './lib/sftp-server.js'
 export { SshClient } from './lib/client.js'
 export { SshServer, createSshServer } from './lib/server.js'
