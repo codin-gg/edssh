@@ -3,8 +3,22 @@ import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, readFile, chmod, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createSshServer, generateEd25519HostKey, parseAuthorizedKey, timingSafeKeyMatch } from '../index.js'
+
+function spawnAsync (cmd, args, { timeout = 10_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', (chunk) => { stdout += chunk })
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.on('error', reject)
+    child.on('close', (status) => resolve({ status, stdout, stderr }))
+  })
+}
 
 const hasOpenSsh = spawnSync('ssh', ['-V'], { stdio: 'ignore' }).status === 0 &&
   spawnSync('ssh-keygen', ['--help'], { stdio: 'ignore' }).status !== null &&
@@ -40,7 +54,7 @@ describe('Native OpenSSH Binary Interop (/usr/bin/ssh, /usr/bin/sftp, ssh-keygen
       const port = await server.listen(0, '127.0.0.1')
 
       // 1) Real `/usr/bin/ssh` connects to `edssh` server and runs remote command!
-      const sshRes = spawnSync('ssh', [
+      const sshRes = await spawnAsync('ssh', [
         '-p', String(port),
         '-i', keyPath,
         '-o', 'StrictHostKeyChecking=no',
@@ -61,7 +75,7 @@ describe('Native OpenSSH Binary Interop (/usr/bin/ssh, /usr/bin/sftp, ssh-keygen
       await writeFile(localUpload, 'openssh-sftp-roundtrip-ok\n')
       await writeFile(batchFile, `put ${localUpload} remote.txt\nget remote.txt ${localDownload}\n`)
 
-      const sftpRes = spawnSync('sftp', [
+      const sftpRes = await spawnAsync('sftp', [
         '-P', String(port),
         '-i', keyPath,
         '-o', 'StrictHostKeyChecking=no',
