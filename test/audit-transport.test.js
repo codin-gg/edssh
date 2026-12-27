@@ -4,9 +4,11 @@ import { createConnection } from 'node:net'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import {
   createSshServer,
   SshClient,
+  SshTransport,
   SshWireWriter,
   generateEd25519HostKey,
   SSH_BANNER,
@@ -127,5 +129,83 @@ describe('Audit Phase 1: Terrapin (kex-strict), AEAD Tampering & Rekeying', () =
     } finally {
       await rm(sftpRoot, { recursive: true, force: true })
     }
+  })
+
+  it('catches 1-bit flips in AAD packet_length, ciphertext, and GCM tag and rejects >256 KiB headers on 4 bytes', async () => {
+    const hostKey = generateEd25519HostKey('aead-audit')
+
+    async function runLiveMutation (mutateNextEncryptedFrame) {
+      const c2s = new PassThrough()
+      const s2c = new PassThrough()
+      let intercept = false
+      const clientSock = {
+        on: (ev, fn) => s2c.on(ev, fn),
+        once: (ev, fn) => s2c.once(ev, fn),
+        write: (d) => {
+          const out = intercept ? mutateNextEncryptedFrame(Buffer.from(d)) : d
+          queueMicrotask(() => c2s.write(out))
+        },
+        end: (d) => queueMicrotask(() => c2s.end(d)),
+        destroy: () => { c2s.destroy(); s2c.destroy() }
+      }
+      const serverSock = {
+        on: (ev, fn) => c2s.on(ev, fn),
+        once: (ev, fn) => c2s.once(ev, fn),
+        write: (d) => queueMicrotask(() => s2c.write(d)),
+        end: (d) => queueMicrotask(() => s2c.end(d)),
+        destroy: () => { s2c.destroy(); c2s.destroy() }
+      }
+      const clientT = new SshTransport(clientSock, { role: 'client' })
+      const serverT = new SshTransport(serverSock, { role: 'server', hostKey: hostKey.privateKeyOpenSsh })
+      await Promise.all([clientT.handshake(), serverT.handshake()])
+
+      let leakedPlaintext = false
+      const errWaiter = Promise.withResolvers()
+      const closeWaiter = Promise.withResolvers()
+      serverT.on('packet', () => { leakedPlaintext = true })
+      serverT.once('error', (err) => errWaiter.resolve(err))
+      serverT.once('close', () => closeWaiter.resolve())
+      clientT.on('error', () => {})
+
+      intercept = true
+      // 36-byte payload -> 48-byte encrypted block (0x00000030) so ^= 0x10 yields 0x20 (still 16B-aligned AAD mismatch!)
+      clientT.sendPacket(Buffer.alloc(36, 0x55))
+      const err = await errWaiter.promise
+      await closeWaiter.promise
+      assert.ok(err instanceof Error)
+      assert.equal(leakedPlaintext, false, 'Must never emit unauthenticated plaintext')
+    }
+
+    // 1a. Flip 1 aligned bit in 4-byte unencrypted AAD packet_length (0x30 -> 0x20: GCM auth tag / AAD failure)
+    await runLiveMutation((frame) => { frame[3] ^= 0x10; return frame })
+    // 1b. Flip 1 unaligned bit in 4-byte unencrypted AAD packet_length (0x30 -> 0x31: % 16 !== 0 rejected immediately)
+    await runLiveMutation((frame) => { frame[3] ^= 0x01; return frame })
+    // 2. Flip 1 bit in encrypted ciphertext payload
+    await runLiveMutation((frame) => { frame[8] ^= 0x01; return frame })
+    // 3. Flip 1 bit in 16-byte GCM authentication tag
+    await runLiveMutation((frame) => { frame[frame.length - 1] ^= 0x01; return frame })
+    // 4. Oversized post-auth >256 KiB header (only 4 bytes sent, rejected immediately without buffering!)
+    await runLiveMutation(() => {
+      const hdr = Buffer.alloc(4)
+      hdr.writeUInt32BE(262_160, 0)
+      return hdr
+    })
+
+    // 5. Oversized pre-auth >256 KiB header (only 4 bytes after banner, rejected immediately without buffering!)
+    const preAuthStream = new PassThrough()
+    const preServer = new SshTransport({
+      on: (ev, fn) => preAuthStream.on(ev, fn),
+      once: (ev, fn) => preAuthStream.once(ev, fn),
+      write: () => {},
+      end: () => {},
+      destroy: () => preAuthStream.destroy()
+    }, { role: 'server', hostKey: hostKey.privateKeyOpenSsh })
+    const preErr = Promise.withResolvers()
+    preServer.once('error', (e) => preErr.resolve(e))
+    preServer.handshake().catch(() => {})
+    const hugePreHdr = Buffer.alloc(4)
+    hugePreHdr.writeUInt32BE(10_485_760, 0) // 10 MiB claimed length, only 4 bytes transmitted!
+    preAuthStream.write(Buffer.concat([Buffer.from(`${SSH_BANNER}\r\n`), hugePreHdr]))
+    assert.match((await preErr.promise).message, /Invalid unencrypted SSH packet length/)
   })
 })
