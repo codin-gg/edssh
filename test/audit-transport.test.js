@@ -208,4 +208,39 @@ describe('Audit Phase 1: Terrapin (kex-strict), AEAD Tampering & Rekeying', () =
     preAuthStream.write(Buffer.concat([Buffer.from(`${SSH_BANNER}\r\n`), hugePreHdr]))
     assert.match((await preErr.promise).message, /Invalid unencrypted SSH packet length/)
   })
+
+  it('supports mid-session KEXINIT rekeying while preserving original session_id and running exec afterward', async () => {
+    const hostKey = generateEd25519HostKey('rekey-server')
+    const userKey = generateEd25519HostKey('rekey-user')
+    await using server = createSshServer({
+      hostKey: hostKey.privateKeyOpenSsh,
+      authenticatePublicKey: () => true,
+      onExec: async ({ command, stdout }) => {
+        stdout.write(`ran:${command}`)
+        return 0
+      }
+    })
+    const port = await server.listen(0, '127.0.0.1')
+
+    await using client = new SshClient({
+      host: '127.0.0.1',
+      port,
+      username: 'ivo',
+      privateKey: userKey.privateKeyOpenSsh
+    })
+    await client.connect()
+    const originalSessionId = Buffer.from(client.transport.sessionId)
+    assert.equal(originalSessionId.length, 32)
+
+    const before = await client.exec('pre-rekey')
+    assert.equal(before.stdout.toString(), 'ran:pre-rekey')
+
+    await client.rekey()
+    assert.deepEqual(client.transport.sessionId, originalSessionId, 'session_id must remain invariant across rekeying')
+    assert.equal(client.transport.sendSeq, 0, 'kex-strict resets sequence numbers on rekey NEWKEYS')
+    assert.equal(client.transport.recvSeq, 0)
+
+    const after = await client.exec('post-rekey')
+    assert.equal(after.stdout.toString(), 'ran:post-rekey')
+  })
 })
