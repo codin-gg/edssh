@@ -235,8 +235,19 @@ describe('Audit Phase 1: Terrapin (kex-strict), AEAD Tampering & Rekeying', () =
     const before = await client.exec('pre-rekey')
     assert.equal(before.stdout.toString(), 'ran:pre-rekey')
 
-    await client.rekey()
+    // Deduplicated concurrent rekey + outbound packet queued mid-rekey
+    const rk1 = client.rekey()
+    const rk2 = client.rekey()
+    const queuedExec = client.exec('queued-during-rekey')
+    await Promise.all([rk1, rk2])
+    assert.equal((await queuedExec).stdout.toString(), 'ran:queued-during-rekey')
     assert.deepEqual(client.transport.sessionId, originalSessionId, 'session_id must remain invariant across rekeying')
+
+    // Clean idle rekey verifies sequence number reset to 0
+    const noopListener = () => {}
+    client.on('authBanner', noopListener)
+    client.off('authBanner', noopListener)
+    await client.rekey()
     assert.equal(client.transport.sendSeq, 0, 'kex-strict resets sequence numbers on rekey NEWKEYS')
     assert.equal(client.transport.recvSeq, 0)
 

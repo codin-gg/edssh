@@ -97,6 +97,31 @@ describe('edssh: Wire, Keys, KEX, Packet Codec & Transport Edge Cases', () => {
     assert.equal(timingSafeKeyMatch(kp, kp.authorizedKey), true)
     assert.equal(timingSafeKeyMatch(null, kp.authorizedKey), false)
     assert.equal(timingSafeKeyMatch('invalid', kp.authorizedKey), false)
+
+    // Corrupt openssh-key-v1 branches (magic, cipher, key count, checkint, inner alg, padding)
+    const wrapPem = (buf) => `-----BEGIN OPENSSH PRIVATE KEY-----\n${buf.toString('base64')}\n-----END OPENSSH PRIVATE KEY-----\n`
+    assert.throws(() => parseOpenSshPrivateKey(wrapPem(Buffer.alloc(20))), /magic/)
+    const magic = Buffer.from('openssh-key-v1\0', 'ascii')
+    const encOuter = new SshWireWriter().writeRaw(magic).writeString('aes256-ctr').writeString('bcrypt').writeString('').toBuffer()
+    assert.throws(() => parseOpenSshPrivateKey(wrapPem(encOuter)), /Encrypted/)
+    const multiKey = new SshWireWriter().writeRaw(magic).writeString('none').writeString('none').writeString('').writeUint32(2).toBuffer()
+    assert.throws(() => parseOpenSshPrivateKey(wrapPem(multiKey)), /Expected single key/)
+
+    const makePrivOuter = (privInner) => new SshWireWriter()
+      .writeRaw(magic).writeString('none').writeString('none').writeString('').writeUint32(1)
+      .writeString(kp.publicKeyBlob).writeString(privInner).toBuffer()
+    assert.throws(() => parseOpenSshPrivateKey(wrapPem(makePrivOuter(new SshWireWriter().writeUint32(1).writeUint32(2).toBuffer()))), /checkint/)
+    assert.throws(() => parseOpenSshPrivateKey(wrapPem(makePrivOuter(new SshWireWriter().writeUint32(7).writeUint32(7).writeString('ssh-rsa').toBuffer()))), /Unsupported private key/)
+    assert.throws(() => parseOpenSshPrivateKey(wrapPem(makePrivOuter(new SshWireWriter().writeUint32(7).writeUint32(7).writeString('ssh-ed25519').writeString(Buffer.alloc(16)).writeString(Buffer.alloc(64)).toBuffer()))), /Corrupt Ed25519/)
+    const badPadInner = new SshWireWriter()
+      .writeUint32(7).writeUint32(7).writeString('ssh-ed25519').writeString(kp.rawPublicKey)
+      .writeString(Buffer.concat([kp.rawSeed, kp.rawPublicKey])).writeString('').writeByte(99).toBuffer()
+    assert.throws(() => parseOpenSshPrivateKey(wrapPem(makePrivOuter(badPadInner))), /padding/)
+
+    const pubObj = createEd25519PublicKeyObject(kp.rawPublicKey)
+    assert.equal(verifyEd25519(msg, sigFromPem, pubObj), true)
+    const badFramedSig = new SshWireWriter().writeString('ssh-ed25519').writeString(Buffer.alloc(32)).toBuffer()
+    assert.equal(verifyEd25519(msg, badFramedSig, pubObj), false)
   })
 
   it('covers KEX multi-block key expansion, banner rules, and AES-256-GCM tamper detection', () => {
