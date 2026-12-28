@@ -77,9 +77,10 @@ const entries = await sftp.readdir('configs')
 - `signEd25519(data, privateKey)` / `verifyEd25519(data, signature, publicKey)` — Raw and SSH-framed Ed25519 signing and verification.
 
 ### Server & Client
-- `createSshServer(options)` / `new SshServer(options)` — Options: `hostKey`, `authenticatePublicKey`, `authenticatePassword`, `onExec`, `sftpRoot`. Methods: `listen(port, host)`, `close()`, `[Symbol.asyncDispose]()`.
-- `new SshClient(options)` — Options: `host`, `port`, `username`, `privateKey`, `password`, `verifyHostKey`. Methods: `connect()`, `exec(command)`, `openSftp()`, `close()`, `[Symbol.asyncDispose]()`.
+- `createSshServer(options)` / `new SshServer(options)` — Options: `hostKey`, `authenticatePublicKey`, `authenticatePassword`, `onExec`, `sftpRoot`, `maxOpenHandles` (default `256`), `handshakeTimeout` (default `15_000` ms). Methods: `listen(port, host)`, `close()`, `[Symbol.asyncDispose]()`.
+- `new SshClient(options)` — Options: `host`, `port`, `username`, `privateKey`, `password`, `verifyHostKey`, `handshakeTimeout` (default `15_000` ms). Methods: `connect()`, `rekey()`, `exec(command)`, `openSftp()`, `close()`, `[Symbol.asyncDispose]()`.
 - `SftpClient` — Methods: `readFile(path)`, `writeFile(path, data, opts?)`, `stat(path)`, `lstat(path)`, `realpath(path)`, `readdir(path)`, `mkdir(path, attrs?)`, `rmdir(path)`, `unlink(path)`, `rename(oldPath, newPath)`, `close()`, `[Symbol.asyncDispose]()`.
+- `SftpServer` — Confines all paths and symlink targets strictly inside `fs.realpath(sftpRoot)` (`SSH_FX_PERMISSION_DENIED`), enforces `maxOpenHandles`, and closes all open `FileHandle` descriptors on channel or socket teardown.
 
 ### Wire Codec
 - `SshWireWriter` / `SshWireReader` — Bounds-checked RFC 4251 binary encoders and decoders (`Byte`, `Boolean`, `Uint32`, `Uint64`, `String`, `NameList`, two's-complement `Mpint`, `Raw`).
@@ -88,8 +89,9 @@ const entries = await sftp.readdir('configs')
 
 ```sh
 npm run lint          # neostandard / ESLint check
-npm test              # Unit, E2E, and native /usr/bin/ssh + /usr/bin/sftp interop tests
+npm test              # Unit, E2E, security audit, and native /usr/bin/ssh + /usr/bin/sftp interop tests
 npm run test:coverage # Node.js test runner with line/branch/function coverage
+node bench/run.js     # Handshake latency, 32 MB AES-256-GCM SFTP throughput, and exec round-trips/sec
 ```
 
 ## License
