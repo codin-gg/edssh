@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, open, rm, symlink, writeFile, readFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { spawn, spawnSync } from 'node:child_process'
+import { chmod, mkdtemp, open, rm, symlink, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -214,6 +216,73 @@ describe('Audit Phase 2: SFTP Sandbox Symlink Escape, FD Leak Audit & 3 MB Multi
       assert.ok(afterDropMaxFd <= baselineMaxFd + 1, `FD leak detected: baseline=${baselineMaxFd}, afterDrop=${afterDropMaxFd}`)
     } finally {
       await rm(sftpRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('transfers a 3 MB payload (>2 MB OpenSSH default window) cleanly via both SftpClient and native /usr/bin/sftp -b', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'edssh-3mb-'))
+    const sftpRoot = join(dir, 'root')
+    const payload3Mb = randomBytes(3 * 1024 * 1024)
+
+    try {
+      const { mkdir } = await import('node:fs/promises')
+      await mkdir(sftpRoot)
+      const keyPath = join(dir, 'id_ed25519')
+      assert.equal(spawnSync('ssh-keygen', ['-t', 'ed25519', '-N', '', '-f', keyPath, '-q']).status, 0)
+      await chmod(keyPath, 0o600)
+      const opensshPrivPem = await readFile(keyPath, 'utf8')
+
+      const hostKey = generateEd25519HostKey('3mb-server')
+      await using server = createSshServer({
+        hostKey: hostKey.privateKeyOpenSsh,
+        sftpRoot,
+        authenticatePublicKey: () => true
+      })
+      const port = await server.listen(0, '127.0.0.1')
+
+      // 1. edssh SftpClient 3 MB upload + download
+      await using client = new SshClient({
+        host: '127.0.0.1',
+        port,
+        username: 'ivo',
+        privateKey: opensshPrivPem
+      })
+      await client.connect()
+      await using sftp = await client.openSftp()
+      await sftp.writeFile('client-3mb.bin', payload3Mb)
+      const clientDownloaded = await sftp.readFile('client-3mb.bin')
+      assert.equal(clientDownloaded.length, payload3Mb.length)
+      assert.ok(clientDownloaded.equals(payload3Mb))
+
+      // 2. Native /usr/bin/sftp -b 3 MB upload + download (>2 MB OpenSSH window!)
+      const localUp = join(dir, 'openssh-up-3mb.bin')
+      const localDown = join(dir, 'openssh-down-3mb.bin')
+      const batch = join(dir, 'batch-3mb.txt')
+      await writeFile(localUp, payload3Mb)
+      await writeFile(batch, `put ${localUp} openssh-3mb.bin\nget openssh-3mb.bin ${localDown}\n`)
+
+      const sftpRes = await new Promise((resolve, reject) => {
+        const child = spawn('sftp', [
+          '-P', String(port),
+          '-i', keyPath,
+          '-o', 'StrictHostKeyChecking=no',
+          '-o', 'UserKnownHostsFile=/dev/null',
+          '-o', 'IdentitiesOnly=yes',
+          '-o', 'BatchMode=yes',
+          '-b', batch,
+          'ivo@127.0.0.1'
+        ], { stdio: ['ignore', 'pipe', 'pipe'] })
+        let stderr = ''
+        child.stderr.setEncoding('utf8')
+        child.stderr.on('data', (d) => { stderr += d })
+        child.on('error', reject)
+        child.on('close', (status) => resolve({ status, stderr }))
+      })
+      assert.equal(sftpRes.status, 0, sftpRes.stderr)
+      assert.ok((await readFile(join(sftpRoot, 'openssh-3mb.bin'))).equals(payload3Mb))
+      assert.ok((await readFile(localDown)).equals(payload3Mb))
+    } finally {
+      await rm(dir, { recursive: true, force: true })
     }
   })
 })
