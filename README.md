@@ -1,6 +1,18 @@
 # edssh
+[![ci](https://img.shields.io/github/actions/workflow/status/codin-gg/edssh/ci.yml?style=flat-square&label=ci)](https://github.com/codin-gg/edssh/actions/workflows/ci.yml)
+[![cd](https://img.shields.io/github/actions/workflow/status/codin-gg/edssh/cd.yml?style=flat-square&label=cd)](https://github.com/codin-gg/edssh/actions/workflows/cd.yml)
+[![dependencies](https://img.shields.io/badge/dependencies-0-blue.svg?style=flat-square&colorB=44CC11)](package.json)
+[![linter](https://img.shields.io/badge/style-neostandard-brightgreen.svg?style=flat-square)](https://github.com/neostandard/neostandard)
+[![coverage](https://img.shields.io/coverallsCoverage/github/codin-gg/edssh?branch=main&style=flat-square)](https://coveralls.io/github/codin-gg/edssh?branch=main)
+[![node](https://img.shields.io/badge/node-22%2B-blue.svg?style=flat-square)](https://nodejs.org/docs/latest-v22.x/api)
+[![version](https://img.shields.io/npm/v/edssh.svg?style=flat-square&colorB=007EC6)](https://www.npmjs.com/package/edssh)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square&colorB=007EC6)](https://spdx.org/licenses/MIT)
 
 Zero-dependency, modern-ciphers-only ES2026 **SSH-2.0** (`RFC 4251–4254`, `RFC 8731`, `RFC 8709`, `RFC 5647`) and **SFTP v3** client and server for Node.js (`>=22`).
+
+```sh
+npm install edssh
+```
 
 Built exclusively on Node.js built-ins (`node:crypto`, `node:net`, `node:fs/promises`, `node:path`, `node:events`, `node:stream`) with native ES2026 explicit resource management (`await using` / `[Symbol.asyncDispose]`) and `#private` class encapsulation.
 
@@ -88,10 +100,10 @@ const entries = await sftp.readdir('configs')
 ## Scripts
 
 ```sh
-npm run lint          # neostandard / ESLint check
-npm test              # Unit, E2E, security audit, and native /usr/bin/ssh + /usr/bin/sftp interop tests
-npm run test:coverage # Node.js test runner with line/branch/function coverage
-node bench/run.js     # Handshake latency, 32 MB AES-256-GCM SFTP throughput, and exec round-trips/sec
+npm run lint      # neostandard / ESLint check
+npm test          # Unit, E2E, security audit, and native /usr/bin/ssh + /usr/bin/sftp interop tests
+npm run lcov      # Node.js test runner with 95%+ coverage gates and lcov.info output
+node bench/run.js # Handshake latency, 32 MB AES-256-GCM SFTP throughput, and exec round-trips/sec
 ```
 
 ## License
