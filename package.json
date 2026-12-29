@@ -1,25 +1,49 @@
 {
   "name": "edssh",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Zero-dependency ES2026 SSH-2.0 and SFTP v3 client and server for Node.js (curve25519-sha256, ssh-ed25519, aes256-gcm@openssh.com)",
+  "keywords": [
+    "ssh",
+    "ssh2",
+    "sftp",
+    "ed25519",
+    "x25519",
+    "curve25519",
+    "aes-256-gcm",
+    "openssh",
+    "esm",
+    "zero-dependencies"
+  ],
+  "homepage": "https://github.com/codin-gg/edssh#readme",
+  "bugs": {
+    "url": "https://github.com/codin-gg/edssh/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codin-gg/edssh.git"
+  },
   "license": "MIT",
-  "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com>",
+  "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://ivoputzer.github.io)",
   "type": "module",
   "main": "./index.js",
   "exports": {
     ".": "./index.js"
+  },
+  "directories": {
+    "lib": "lib",
+    "test": "test"
   },
   "files": [
     "index.js",
     "lib/"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "lint": "eslint .",
     "test": "node --test",
-    "test:coverage": "node --test --experimental-test-coverage"
+    "lcov": "node --test --experimental-test-coverage --test-coverage-branches=95 --test-coverage-functions=95 --test-coverage-lines=95 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info"
   },
   "dependencies": {},
   "devDependencies": {
