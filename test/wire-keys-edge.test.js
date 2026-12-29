@@ -5,6 +5,9 @@ import {
   SshWireReader,
   SshWireWriter,
   SshTransport,
+  SshClient,
+  SftpClient,
+  SftpServer,
   generateEd25519HostKey,
   parseAuthorizedKey,
   parseEd25519PublicKeyBlob,
@@ -19,6 +22,8 @@ import {
 } from '../index.js'
 import {
   buildKexInitPayload,
+  completeClientEcdh,
+  completeServerEcdh,
   deriveKey,
   deriveX25519SharedSecretMpint,
   generateX25519KeyPair,
@@ -28,10 +33,12 @@ import {
   decodeDisconnect,
   encodeDisconnect,
   encodeSshPacket,
+  PrivateEmitter,
   tryDecodeSshBanner,
   tryDecodeSshPacket
 } from '../lib/packet-codec.js'
 import { createEd25519PrivateKeyObject, createEd25519PublicKeyObject } from '../lib/keys.js'
+import { SshConnection } from '../lib/connection.js'
 
 describe('edssh: Wire, Keys, KEX, Packet Codec & Transport Edge Cases', () => {
   it('validates SshWireWriter and SshWireReader bounds, booleans, buffers, and mpint edge cases', () => {
@@ -124,7 +131,7 @@ describe('edssh: Wire, Keys, KEX, Packet Codec & Transport Edge Cases', () => {
     assert.equal(verifyEd25519(msg, badFramedSig, pubObj), false)
   })
 
-  it('covers KEX multi-block key expansion, banner rules, and AES-256-GCM tamper detection', () => {
+  it('covers KEX multi-block key expansion, banner rules, and AES-256-GCM tamper detection', async () => {
     const eph = generateX25519KeyPair()
     assert.throws(() => deriveX25519SharedSecretMpint(eph.privateKey, Buffer.alloc(16)), /Invalid X25519/)
 
@@ -140,6 +147,21 @@ describe('edssh: Wire, Keys, KEX, Packet Codec & Transport Edge Cases', () => {
       .writeNameList([]).writeNameList([]).writeBoolean(false).writeUint32(0)
       .toBuffer()
     assert.throws(() => parseAndValidateKexInit(badKexInit, 'server'), /incompatible/)
+    const guessKexInit = new SshWireWriter()
+      .writeByte(20).writeRaw(Buffer.alloc(16))
+      .writeNameList(['mlkem768x25519-sha256', 'curve25519-sha256']).writeNameList(['ssh-ed25519'])
+      .writeNameList(['aes256-gcm@openssh.com']).writeNameList(['aes256-gcm@openssh.com'])
+      .writeNameList(['hmac-sha2-256']).writeNameList(['hmac-sha2-256'])
+      .writeNameList(['none']).writeNameList(['none'])
+      .writeNameList([]).writeNameList([]).writeBoolean(true).writeUint32(0)
+      .toBuffer()
+    assert.equal(parseAndValidateKexInit(guessKexInit, 'server').ignoreNextKexGuess, true)
+    assert.throws(() => completeServerEcdh({ payload: Buffer.from([30, 0, 0, 0, 1, 9, 9]) }), /Trailing/)
+    const hk = generateEd25519HostKey('kex')
+    const badReply = new SshWireWriter().writeByte(31).writeString(hk.publicKeyBlob).writeString(eph.rawPublicKey).writeString(Buffer.alloc(10)).toBuffer()
+    await assert.rejects(() => completeClientEcdh({
+      payload: badReply, clientVersion: 'SSH-2.0-a', serverVersion: 'SSH-2.0-b', clientKexInit: guessKexInit, serverKexInit: guessKexInit, clientEph: eph
+    }), /signature verification failed/)
     assert.ok(buildKexInitPayload('client').length > 32)
 
     // Client skips pre-banner lines; server rejects non-SSH banner
@@ -151,12 +173,83 @@ describe('edssh: Wire, Keys, KEX, Packet Codec & Transport Edge Cases', () => {
     const disc = decodeDisconnect(encodeDisconnect(11, 'bye'))
     assert.equal(disc.reason, 11)
     assert.equal(disc.description, 'bye')
+    assert.equal(decodeDisconnect(Buffer.from([1, 0, 0, 0, 11])).description, '')
+    assert.throws(() => tryDecodeSshBanner(Buffer.from(`SSH-2.0-${'X'.repeat(255)}\r\n`), 'client'), /exceeds 255/)
 
-    // AES-256-GCM round-trip & tag tamper rejection
+    // Partial frames, Uint8Array input, and invalid padding branches
+    assert.equal(tryDecodeSshPacket(Buffer.alloc(2)), null)
+    const plainFrame = encodeSshPacket(new Uint8Array([21]))
+    assert.equal(tryDecodeSshPacket(plainFrame.subarray(0, 6)), null)
+    const badPadPlain = Buffer.from(plainFrame)
+    badPadPlain[4] = 1
+    assert.throws(() => tryDecodeSshPacket(badPadPlain), /padding/)
+
+    // AES-256-GCM round-trip, partial frame, & tag tamper rejection
     const key = Buffer.alloc(32, 0x42)
     const ivEnc = Buffer.alloc(12, 0x07)
     const ivDec = Buffer.from(ivEnc)
     const frame = encodeSshPacket(Buffer.from([50, 1, 2, 3]), key, ivEnc)
+    assert.equal(tryDecodeSshPacket(frame.subarray(0, 10), key, Buffer.from(ivDec)), null)
+
+    const em = new PrivateEmitter()
+    em.on('x', () => {}).removeAllListeners('x').removeAllListeners()
+
+    // SshConnection, SshClient & SftpClient guard branches
+    const idleClient = new SshClient({ username: 'ivo' })
+    await assert.rejects(() => idleClient.rekey(), /not connected/)
+    await assert.rejects(() => idleClient.exec('id'), /not connected/)
+    await assert.rejects(() => idleClient.openSftp(), /not connected/)
+    await idleClient.close()
+    await idleClient.close()
+
+    const mockT = new PrivateEmitter()
+    mockT.role = 'client'
+    mockT.sendPacket = () => {}
+    const conn = new SshConnection(mockT)
+    const openP = conn.openSession()
+    conn.handlePacket(new SshWireWriter().writeByte(91).writeUint32(0).writeUint32(7).writeUint32(65536).writeUint32(32768).toBuffer())
+    const openedCh = await openP
+    await conn.sendData(openedCh.localId, '')
+    conn.handlePacket(new SshWireWriter().writeByte(95).writeUint32(0).writeUint32(1).writeString(Buffer.alloc(66000)).toBuffer())
+    conn.handlePacket(new SshWireWriter().writeByte(93).writeUint32(0).writeUint32(1024).toBuffer())
+    conn.sendEof(openedCh.localId)
+    conn.sendEof(openedCh.localId)
+    conn.closeChannel(openedCh.localId)
+    conn.closeChannel(openedCh.localId)
+    await assert.rejects(() => conn.requestChannel(99, 'exec'), /Invalid SSH channel/)
+    await conn.sendData(99, 'noop')
+    conn.sendEof(99)
+    conn.closeChannel(99)
+    for (const t of [91, 92, 93, 94, 95, 96, 97, 98, 99]) {
+      conn.handlePacket(new SshWireWriter().writeByte(t).writeUint32(99).writeUint32(0).writeString('').writeUint32(0).toBuffer())
+    }
+
+    const fakeCh = { localId: 0, hooks: {} }
+    const sftpC = new SftpClient({ sendData: () => Promise.resolve(), sendEof: () => {}, closeChannel: () => {} }, fakeCh)
+    const initP = sftpC.init()
+    fakeCh.hooks.onData(Buffer.from([0, 0]))
+    fakeCh.hooks.onData(Buffer.from([0, 5, 2, 0, 0, 0, 3]))
+    await initP
+    fakeCh.hooks.onData(Buffer.from([0, 0, 0, 5, 101, 0, 0, 9, 9]))
+    const statBadP = sftpC.stat('.')
+    fakeCh.hooks.onData(Buffer.from([0, 0, 0, 5, 102, 0, 0, 0, 1]))
+    await assert.rejects(() => statBadP, /Expected SSH_FXP_ATTRS/)
+    const dirBadP = sftpC.readdir('.')
+    fakeCh.hooks.onData(Buffer.from([0, 0, 0, 5, 105, 0, 0, 0, 2]))
+    await assert.rejects(() => dirBadP, /Expected SSH_FXP_HANDLE/)
+    const rpBadP = sftpC.realpath('.')
+    fakeCh.hooks.onData(Buffer.from([0, 0, 0, 5, 102, 0, 0, 0, 3]))
+    await assert.rejects(() => rpBadP, /Expected SSH_FXP_NAME/)
+    const shortErrP = sftpC.rmdir('x')
+    fakeCh.hooks.onData(Buffer.from([0, 0, 0, 9, 101, 0, 0, 0, 4, 0, 0, 0, 4]))
+    await assert.rejects(() => shortErrP, /SFTP error/)
+    fakeCh.hooks.onData(Buffer.from([0, 0, 0, 0]))
+    await assert.rejects(() => sftpC.stat('.'), /closed/)
+
+    const tinySftpSrv = new SftpServer({ sftpRoot: '.', send: () => {} })
+    tinySftpSrv.feed(Buffer.from([0, 0, 0, 1, 99]))
+    await tinySftpSrv.close()
+    tinySftpSrv.feed(Buffer.from([0, 0, 0, 1, 99]))
     const tampered = Buffer.from(frame)
     tampered[tampered.length - 1] ^= 0xff
     assert.throws(() => tryDecodeSshPacket(tampered, key, Buffer.from(ivDec)))

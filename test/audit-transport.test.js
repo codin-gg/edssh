@@ -254,4 +254,58 @@ describe('Audit Phase 1: Terrapin (kex-strict), AEAD Tampering & Rekeying', () =
     const after = await client.exec('post-rekey')
     assert.equal(after.stdout.toString(), 'ran:post-rekey')
   })
+
+  it('rejects malformed pre-auth service, target service, corrupt pubkey, bad signature, and >20 auth attempts', async () => {
+    const hostKey = generateEd25519HostKey('auth-hardening')
+    const userKey = generateEd25519HostKey('user-hardening')
+    await using server = createSshServer({
+      hostKey: hostKey.privateKeyOpenSsh,
+      authenticatePublicKey: () => true
+    })
+    const port = await server.listen(0, '127.0.0.1')
+
+    async function openRawTransport () {
+      const sock = createConnection({ host: '127.0.0.1', port })
+      await new Promise((resolve) => sock.once('connect', resolve))
+      const t = new SshTransport(sock, { role: 'client' })
+      t.on('error', () => {})
+      await t.handshake()
+      return t
+    }
+
+    // 1. Unexpected pre-auth packet (before SERVICE_REQUEST)
+    const t1 = await openRawTransport()
+    const d1 = Promise.withResolvers()
+    t1.once('disconnect', (i) => d1.resolve(i))
+    t1.sendPacket(Buffer.from([50]))
+    assert.equal((await d1.promise).reason, 2)
+
+    // 2. Unsupported service name in SERVICE_REQUEST
+    const t2 = await openRawTransport()
+    const d2 = Promise.withResolvers()
+    t2.once('disconnect', (i) => d2.resolve(i))
+    t2.sendPacket(new SshWireWriter().writeByte(5).writeString('ssh-bad').toBuffer())
+    assert.equal((await d2.promise).reason, 7)
+
+    // 3. Unsupported auth target service, corrupt pubkey blob, bad signature, then >20 attempts disconnect
+    const t3 = await openRawTransport()
+    const d3 = Promise.withResolvers()
+    t3.once('disconnect', (i) => d3.resolve(i))
+    t3.sendPacket(new SshWireWriter().writeByte(5).writeString('ssh-userauth').toBuffer())
+    // Corrupt pubkey blob + bad signature + repeated none probes to exceed MAX_AUTH_ATTEMPTS (20)
+    t3.sendPacket(new SshWireWriter().writeByte(50).writeString('ivo').writeString('ssh-connection').writeString('publickey').writeBoolean(false).writeString('ssh-ed25519').writeString(Buffer.alloc(5)).toBuffer())
+    t3.sendPacket(new SshWireWriter().writeByte(50).writeString('ivo').writeString('ssh-connection').writeString('publickey').writeBoolean(true).writeString('ssh-ed25519').writeString(userKey.publicKeyBlob).writeString(Buffer.alloc(64)).toBuffer())
+    for (let i = 0; i < 20; i++) {
+      t3.sendPacket(new SshWireWriter().writeByte(50).writeString('ivo').writeString('ssh-connection').writeString('none').toBuffer())
+    }
+    assert.equal((await d3.promise).reason, 14)
+
+    // 4. Bad target service in USERAUTH_REQUEST
+    const t4 = await openRawTransport()
+    const d4 = Promise.withResolvers()
+    t4.once('disconnect', (i) => d4.resolve(i))
+    t4.sendPacket(new SshWireWriter().writeByte(5).writeString('ssh-userauth').toBuffer())
+    t4.sendPacket(new SshWireWriter().writeByte(50).writeString('ivo').writeString('bad-svc').writeString('none').toBuffer())
+    assert.equal((await d4.promise).reason, 7)
+  })
 })
