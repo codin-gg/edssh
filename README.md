@@ -4,11 +4,11 @@
 [![dependencies](https://img.shields.io/badge/dependencies-0-blue.svg?style=flat-square&colorB=44CC11)](package.json)
 [![linter](https://img.shields.io/badge/style-neostandard-brightgreen.svg?style=flat-square)](https://github.com/neostandard/neostandard)
 [![coverage](https://img.shields.io/coverallsCoverage/github/codin-gg/edssh?branch=main&style=flat-square)](https://coveralls.io/github/codin-gg/edssh?branch=main)
-[![node](https://img.shields.io/badge/node-22%2B-blue.svg?style=flat-square)](https://nodejs.org/docs/latest-v22.x/api)
+[![node](https://img.shields.io/badge/node-24%2B-blue.svg?style=flat-square)](https://nodejs.org/docs/latest-v24.x/api)
 [![version](https://img.shields.io/npm/v/edssh.svg?style=flat-square&colorB=007EC6)](https://www.npmjs.com/package/edssh)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square&colorB=007EC6)](https://spdx.org/licenses/MIT)
 
-Zero-dependency, modern-ciphers-only ES2026 **SSH-2.0** (`RFC 4251–4254`, `RFC 8731`, `RFC 8709`, `RFC 5647`) and **SFTP v3** client and server for Node.js (`>=22`).
+Zero-dependency, modern-ciphers-only ES2026 **SSH-2.0** (`RFC 4251–4254`, `RFC 8731`, `RFC 8709`, `RFC 5647`) and **SFTP v3** client and server for Node.js (`>=24`).
 
 ```sh
 npm install edssh
